@@ -143,12 +143,58 @@ Mudanças em `pipelines/common/` (+532 / −142 linhas, 17 arquivos):
 
 ---
 
-## 6. Recomendações pós-sync
+## 6. Verificações pós-sync (executadas)
 
-1. **Conferir se as PRs do repo antigo já foram replicadas no v3** — especialmente:
-   - #1410 (reordenação CASE em `viagens_remuneradas_v2`)
-   - #1446 (excepcionalidade abril Q2)
-   - Comparar `queries/models/dashboard_subsidio_sppo/staging/viagens_remuneradas_v2.sql` (upstream v3) com o equivalente no antigo.
-2. O `treatment__subsidio_sppo_apuracao` ainda **não foi migrado** — quando for, o flow precisará incorporar a versão V8/V9/V14 com toda a lógica do antigo (`pipelines/migration/projeto_subsidio_sppo/flows.py`).
-3. Rodar `uv sync --all-packages` após o pull — `uv.lock` mudou (+288 linhas).
-4. Validar `dbt parse` / `dbt deps` após o merge — vários selectors e modelos novos.
+### 6.1 PRs do repo antigo (`prefeitura-rio/pipelines_rj_smtr`) portadas?
+
+Comparado `queries/models/dashboard_subsidio_sppo/staging/viagens_remuneradas_v2.sql`
+no v3 sincronizado vs. o do repo antigo:
+
+| PR antigo | Conteúdo | Status no v3 |
+|---|---|---|
+| **#1410** | Reordenação do CASE — exceção de 2/abril/2026 (18:00-23:59) avaliada antes do range de abril | ✅ **Portada** — bloco presente nas linhas 178-180 |
+| **#1446** | Estende range de excepcionalidade de abril de **15 → 30/abr** e adiciona "Processo n° 000300.017825/2026-26" no comentário | ❌ **NÃO portada** — v3 ainda usa `between date('2026-04-01') and date('2026-04-15')` com comentário só do "Processo n° 000300.014987/2026-11" |
+
+**Ação sugerida**: portar #1446 — 2 linhas em
+`queries/models/dashboard_subsidio_sppo/staging/viagens_remuneradas_v2.sql`:
+- `date('2026-04-15')` → `date('2026-04-30')`
+- Comentário: adicionar "e Processo n° 000300.017825/2026-26"
+
+### 6.2 `uv sync --all-packages`
+
+✅ Rodou limpo: **281 pacotes resolvidos, 199 auditados**, sem conflitos.
+
+⚠️ **Finding lateral**: o sync revela que o `uv.lock` do upstream está
+desatualizado — não lista `capture-inmet-temperatura` como workspace member
+embora o diretório `pipelines/capture__inmet_temperatura/` exista. O sync local
+adiciona corretamente (+6 linhas). Reverti localmente para não divergir do
+upstream; vale regenerar e commitar o `uv.lock` em PR futura. Não-bloqueante.
+
+### 6.3 `dbt parse`
+
+❌ **Não foi possível rodar neste ambiente**: o sandbox bloqueia
+`hub.getdbt.com` (403). Sem ele, `dbt deps` falha e `dbt parse` aborta
+porque os 4 packages declarados em `queries/packages.yml` (`dbt_utils`,
+`audit_helper`, `dbt_profiler`, `dbt_expectations`) não podem ser
+baixados. Precisa ser executado em ambiente com acesso à internet liberado
+para o hub do dbt.
+
+⚠️ **Finding real detectado antes do bloqueio** —
+**chave YAML duplicada em `queries/dbt_project.yml`**: `planejamento:`
+aparece nas linhas **467 e 477** dentro do bloco `models:`. O YAML
+descarta silenciosamente a primeira ocorrência:
+
+- Linha 467: `planejamento` sem subsection `staging`
+- Linha 477: `planejamento` com `staging`
+
+dbt emite `DuplicateYAMLKeysDeprecation` ao parsear. **Ação**: unificar
+os dois blocos. Não muda comportamento (a 2ª já é a vigente), mas elimina
+o warning.
+
+### 6.4 Outros pontos
+
+- O `treatment__subsidio_sppo_apuracao` ainda **não foi migrado** (linha 266
+  do `MIGRATION_PLAN.md` upstream); todas as dependências
+  (`treatment__sppo_viagens`, `treatment__veiculo_dia`, GPS, GTFS, INMET) já
+  foram migradas — é o próximo passo natural.
+- `queries/CHANGELOG.md` upstream está em **1.1.3 (2026-05-06)**.
